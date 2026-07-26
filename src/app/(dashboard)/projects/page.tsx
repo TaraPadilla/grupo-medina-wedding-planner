@@ -1,11 +1,12 @@
 import Link from 'next/link';
-import { api } from '@/lib/trpc/server';
+import { getApi } from '@/lib/trpc/server';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Plus, Calendar, MapPin, Users } from 'lucide-react';
 import { formatDate, daysUntil } from '@/lib/utils';
 
 export default async function ProjectsPage() {
+  const api = await getApi();
   const projects = await api.project.list();
 
   return (

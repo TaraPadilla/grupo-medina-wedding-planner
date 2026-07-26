@@ -1,10 +1,11 @@
 import Link from 'next/link';
-import { api } from '@/lib/trpc/server';
+import { getApi } from '@/lib/trpc/server';
 import { Card, CardContent } from '@/components/ui/card';
 import { formatMoney } from '@/lib/utils';
 import { ArrowRight, Calendar, Users, Wallet, CheckSquare } from 'lucide-react';
 
 export default async function ProjectDashboard({ params }: { params: { id: string } }) {
+  const api = await getApi();
   const stats = await api.project.projectStats({ id: params.id });
 
   const days = stats.daysUntilEvent;

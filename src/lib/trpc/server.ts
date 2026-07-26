@@ -10,4 +10,4 @@ const createContext = cache(async () => {
   return createTRPCContext({ headers: heads });
 });
 
-export const api = createCaller(await createContext());
+export const getApi = cache(async () => createCaller(await createContext()));

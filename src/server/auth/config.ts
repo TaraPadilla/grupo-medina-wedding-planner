@@ -6,6 +6,7 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { prisma } from '@/server/db';
 import type { UserRole } from '@prisma/client';
+import type {} from 'next-auth/jwt';
 
 declare module 'next-auth' {
   interface Session extends DefaultSession {

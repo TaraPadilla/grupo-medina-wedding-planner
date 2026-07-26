@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { api } from '@/lib/trpc/server';
+import { getApi } from '@/lib/trpc/server';
 import { ProjectSidebar } from '@/components/layout/ProjectSidebar';
 import { formatDate } from '@/lib/utils';
 import { MapPin } from 'lucide-react';
@@ -20,6 +20,7 @@ export default async function ProjectLayout({
   children: React.ReactNode;
   params: { id: string };
 }) {
+  const api = await getApi();
   let project;
   try {
     project = await api.project.byId({ id: params.id });

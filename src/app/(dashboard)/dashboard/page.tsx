@@ -1,10 +1,11 @@
 import { auth } from '@/server/auth/config';
-import { api } from '@/lib/trpc/server';
+import { getApi } from '@/lib/trpc/server';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Calendar, FolderHeart, Sparkles } from 'lucide-react';
 
 export default async function DashboardPage() {
   const session = await auth();
+  const api = await getApi();
   const stats = await api.project.stats();
   const upcoming = await api.project.list({ status: 'ACTIVE' });
 

@@ -63,7 +63,9 @@ export const contractRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       return ctx.prisma.contract.update({
         where: { id: input.id },
-        data: input.data ?? { status: input.status },
+        data: {
+          status: input.status,
+        },
       });
     }),
 

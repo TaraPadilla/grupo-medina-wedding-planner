@@ -1,0 +1,1124 @@
+// ============================================================
+// Plataforma de Gestión de Eventos - Grupo Medina
+// Fase 1: Modelo de datos completo
+// Single-tenant · Multi-currency · Español
+// ============================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// ENUMS
+// ============================================================
+
+enum UserRole {
+  SUPER_ADMIN
+  PLANNER
+  ASSISTANT
+  CLIENT
+  VENDOR
+}
+
+enum Currency {
+  COP
+  USD
+  EUR
+  AUD
+}
+
+enum ContactType {
+  CLIENT
+  VENDOR
+  STAFF
+  OTHER
+}
+
+enum ProjectType {
+  WEDDING
+  CORPORATE
+  BIRTHDAY
+  ANNIVERSARY
+  SOCIAL
+  OTHER
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  COMPLETED
+  CANCELLED
+  ARCHIVED
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  PROPOSAL_SENT
+  NEGOTIATION
+  WON
+  LOST
+}
+
+enum LeadSource {
+  WEBSITE
+  REFERRAL
+  INSTAGRAM
+  GOOGLE_ADS
+  WEDDING_FAIR
+  PARTNER
+  OTHER
+}
+
+enum ProposalStatus {
+  DRAFT
+  SENT
+  VIEWED
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum ContractStatus {
+  DRAFT
+  PENDING_SIGNATURE
+  SIGNED
+  CANCELLED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  CREDIT_CARD
+  DEBIT_CARD
+  STRIPE
+  WOMPI
+  PAYU
+  OTHER
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  BLOCKED
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum RsvpStatus {
+  PENDING
+  CONFIRMED
+  DECLINED
+  WAITLIST
+  TENTATIVE
+}
+
+enum NotificationType {
+  TASK_ASSIGNED
+  TASK_DUE
+  EVENT_UPCOMING
+  PAYMENT_RECEIVED
+  PAYMENT_DUE
+  RSVP_RECEIVED
+  COMMENT_MENTION
+  FILE_SHARED
+  CONTRACT_SIGNED
+  GENERAL
+}
+
+enum FileType {
+  DOCUMENT
+  IMAGE
+  VIDEO
+  CONTRACT
+  INVOICE
+  OTHER
+}
+
+enum VendorBookingStatus {
+  CONTACTED
+  QUOTED
+  BOOKED
+  COMPLETED
+  CANCELLED
+}
+
+// ============================================================
+// AUTH & USERS (NextAuth.js compatible)
+// ============================================================
+
+model User {
+  id                String    @id @default(cuid())
+  email             String    @unique
+  emailVerified     DateTime?
+  name              String
+  image             String?
+  password          String?   // null si solo OAuth
+  role              UserRole  @default(PLANNER)
+  active            Boolean   @default(true)
+  phone             String?
+
+  language          String    @default("es")
+  timezone          String    @default("America/Bogota")
+  preferredCurrency Currency  @default(COP)
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  lastLoginAt       DateTime?
+
+  accounts          Account[]
+  sessions          Session[]
+
+  // Si el usuario es también un Contact (cliente/vendor con acceso al portal)
+  contact           Contact?  @relation(fields: [contactId], references: [id])
+  contactId         String?   @unique
+
+  // Relaciones de pertenencia
+  projectsAsLead         Project[]          @relation("ProjectLeadPlanner")
+  projectMemberships     ProjectMember[]
+  assignedTasks          ChecklistItem[]    @relation("TaskAssignee")
+  createdTasks           ChecklistItem[]    @relation("TaskCreator")
+  taskComments           ChecklistComment[]
+  uploadedFiles          File[]
+  notes                  Note[]
+  notifications          Notification[]
+  activityLogs           ActivityLog[]
+  leadsAssigned          Lead[]             @relation("LeadAssignee")
+  timelineAssignments    TimelineAssignee[]
+
+  @@index([email])
+  @@index([role])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ============================================================
+// COMPANY SETTINGS (single-tenant: una sola fila — Grupo Medina)
+// ============================================================
+
+model CompanyProfile {
+  id              String   @id @default(cuid())
+  name            String
+  legalName       String?
+  taxId           String?  // NIT
+  email           String
+  phone           String?
+  whatsapp        String?
+  website         String?
+  address         String?
+  city            String?
+  country         String   @default("Colombia")
+
+  logoUrl         String?
+  brandColors     Json?    // { primary, secondary, accent }
+
+  defaultCurrency Currency @default(COP)
+  defaultLanguage String   @default("es")
+  defaultTimezone String   @default("America/Bogota")
+
+  termsAndConditions String? @db.Text
+  privacyPolicy      String? @db.Text
+
+  // Numeración
+  proposalPrefix String  @default("PROP")
+  contractPrefix String  @default("CONT")
+  invoicePrefix  String  @default("INV")
+  projectPrefix  String  @default("P")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ============================================================
+// CONTACTS unificados (clientes, proveedores, staff)
+// ============================================================
+
+model Contact {
+  id          String      @id @default(cuid())
+  type        ContactType
+
+  firstName   String?
+  lastName    String?
+  companyName String?
+  displayName String      // "Camila Pérez" o "Floristería Lila"
+
+  email       String?
+  phone       String?
+  whatsapp    String?
+  website     String?
+  instagram   String?
+
+  address     String?
+  city        String?
+  country     String?
+
+  // Vendor-specific
+  vendorCategory String?  // "Catering", "Floristería", "Música"...
+  vendorRating   Int?     // 1-5
+
+  internalNotes  String?  @db.Text
+
+  tags        Tag[]
+  user        User?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  projectClients  ProjectClient[]
+  projectVendors  ProjectVendor[]
+  leads           Lead[]
+  proposals       Proposal[]
+  contracts       Contract[]
+  invoices        Invoice[]
+  budgetVendors   BudgetItem[]
+  interactions    ContactInteraction[]
+  timelineAssignments TimelineAssignee[]
+
+  @@index([type])
+  @@index([email])
+  @@index([displayName])
+  @@index([deletedAt])
+}
+
+model Tag {
+  id       String    @id @default(cuid())
+  name     String    @unique
+  color    String?
+  contacts Contact[]
+}
+
+model ContactInteraction {
+  id        String   @id @default(cuid())
+  contactId String
+  contact   Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  type      String   // CALL, EMAIL, MEETING, MESSAGE
+  subject   String?
+  notes     String?  @db.Text
+  date      DateTime
+  createdAt DateTime @default(now())
+
+  @@index([contactId])
+  @@index([date])
+}
+
+// ============================================================
+// SALES / CRM
+// ============================================================
+
+model Lead {
+  id              String      @id @default(cuid())
+  status          LeadStatus  @default(NEW)
+  source          LeadSource?
+
+  firstName       String
+  lastName        String?
+  email           String
+  phone           String?
+
+  eventType       ProjectType?
+  estimatedDate   DateTime?
+  estimatedGuests Int?
+  estimatedBudget Decimal?    @db.Decimal(18, 2)
+  budgetCurrency  Currency    @default(COP)
+  location        String?
+
+  message         String?     @db.Text
+
+  assignedToId    String?
+  assignedTo      User?       @relation("LeadAssignee", fields: [assignedToId], references: [id])
+
+  contactId       String?
+  contact         Contact?    @relation(fields: [contactId], references: [id])
+
+  convertedProjectId String?  @unique
+  convertedProject   Project? @relation(fields: [convertedProjectId], references: [id])
+
+  proposals       Proposal[]
+
+  notes           String?     @db.Text
+  nextFollowUp    DateTime?
+
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  closedAt        DateTime?
+
+  @@index([status])
+  @@index([assignedToId])
+  @@index([estimatedDate])
+}
+
+model Proposal {
+  id          String         @id @default(cuid())
+  number      String         @unique
+  status      ProposalStatus @default(DRAFT)
+  title       String
+
+  leadId      String?
+  lead        Lead?          @relation(fields: [leadId], references: [id])
+  contactId   String?
+  contact     Contact?       @relation(fields: [contactId], references: [id])
+  projectId   String?
+  project     Project?       @relation(fields: [projectId], references: [id])
+
+  currency    Currency       @default(COP)
+  subtotal    Decimal        @default(0) @db.Decimal(18, 2)
+  taxRate     Decimal        @default(0) @db.Decimal(5, 2)
+  taxAmount   Decimal        @default(0) @db.Decimal(18, 2)
+  total       Decimal        @default(0) @db.Decimal(18, 2)
+
+  notes              String? @db.Text
+  termsAndConditions String? @db.Text
+
+  validUntil  DateTime?
+  sentAt      DateTime?
+  viewedAt    DateTime?
+  respondedAt DateTime?
+
+  items       ProposalItem[]
+
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([status])
+  @@index([leadId])
+  @@index([projectId])
+}
+
+model ProposalItem {
+  id          String   @id @default(cuid())
+  proposalId  String
+  proposal    Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  description String
+  quantity    Decimal  @default(1) @db.Decimal(10, 2)
+  unitPrice   Decimal  @db.Decimal(18, 2)
+  total       Decimal  @db.Decimal(18, 2)
+  order       Int      @default(0)
+
+  @@index([proposalId])
+}
+
+model Contract {
+  id            String         @id @default(cuid())
+  number        String         @unique
+  status        ContractStatus @default(DRAFT)
+  title         String
+
+  contactId     String
+  contact       Contact        @relation(fields: [contactId], references: [id])
+  projectId     String?
+  project       Project?       @relation(fields: [projectId], references: [id])
+
+  content       String         @db.Text  // markdown / html
+
+  signedAt      DateTime?
+  signedByName  String?
+  signedByEmail String?
+  signatureData Json?
+  signatureIp   String?
+
+  pdfUrl        String?
+
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  @@index([status])
+  @@index([projectId])
+}
+
+model Invoice {
+  id          String        @id @default(cuid())
+  number      String        @unique
+  status      InvoiceStatus @default(DRAFT)
+
+  contactId   String
+  contact     Contact       @relation(fields: [contactId], references: [id])
+  projectId   String?
+  project     Project?      @relation(fields: [projectId], references: [id])
+
+  currency    Currency      @default(COP)
+  subtotal    Decimal       @default(0) @db.Decimal(18, 2)
+  taxRate     Decimal       @default(0) @db.Decimal(5, 2)
+  taxAmount   Decimal       @default(0) @db.Decimal(18, 2)
+  total       Decimal       @default(0) @db.Decimal(18, 2)
+  amountPaid  Decimal       @default(0) @db.Decimal(18, 2)
+
+  issueDate   DateTime      @default(now())
+  dueDate     DateTime
+  notes       String?       @db.Text
+
+  items       InvoiceItem[]
+  payments    Payment[]
+
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([status])
+  @@index([dueDate])
+  @@index([projectId])
+}
+
+model InvoiceItem {
+  id          String   @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  description String
+  quantity    Decimal  @default(1) @db.Decimal(10, 2)
+  unitPrice   Decimal  @db.Decimal(18, 2)
+  total       Decimal  @db.Decimal(18, 2)
+  order       Int      @default(0)
+
+  @@index([invoiceId])
+}
+
+model Payment {
+  id           String        @id @default(cuid())
+  invoiceId    String?
+  invoice      Invoice?      @relation(fields: [invoiceId], references: [id])
+  budgetItemId String?
+  budgetItem   BudgetItem?   @relation(fields: [budgetItemId], references: [id])
+
+  amount       Decimal       @db.Decimal(18, 2)
+  currency     Currency      @default(COP)
+  exchangeRate Decimal?      @db.Decimal(18, 8)  // tasa al momento del pago
+
+  method       PaymentMethod
+  reference    String?       // # transacción
+  paidAt       DateTime
+  notes        String?
+
+  createdAt    DateTime      @default(now())
+
+  @@index([invoiceId])
+  @@index([budgetItemId])
+  @@index([paidAt])
+}
+
+// ============================================================
+// PROJECTS (eventos)
+// ============================================================
+
+model Project {
+  id              String        @id @default(cuid())
+  code            String?       @unique  // P-2026-001
+  name            String        // "Boda Camila & Andrés"
+  type            ProjectType
+  status          ProjectStatus @default(PLANNING)
+
+  eventDate       DateTime
+  startTime       String?       // "16:00"
+  endTime         String?
+  timezone        String        @default("America/Bogota")
+
+  venue           String?
+  venueAddress    String?
+  city            String?
+  country         String?       @default("Colombia")
+
+  estimatedGuests Int?
+  expectedGuests  Int?
+  description     String?       @db.Text
+  coverImageUrl   String?
+
+  currency        Currency      @default(COP)
+
+  leadPlannerId   String?
+  leadPlanner     User?         @relation("ProjectLeadPlanner", fields: [leadPlannerId], references: [id])
+  members         ProjectMember[]
+  clients         ProjectClient[]
+  vendors         ProjectVendor[]
+
+  checklist        ChecklistSection[]
+  timeline         TimelineItem[]
+  guests           Guest[]
+  guestGroups      GuestGroup[]
+  tables           EventTable[]
+  budgetCategories BudgetCategory[]
+  notes            Note[]
+  files            File[]
+  folders          Folder[]
+  moodBoards       MoodBoard[]
+  colorPalettes    ColorPalette[]
+  proposals        Proposal[]
+  contracts        Contract[]
+  invoices         Invoice[]
+  calendarEvents   CalendarEvent[]
+
+  originLead       Lead?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  archivedAt  DateTime?
+
+  @@index([status])
+  @@index([eventDate])
+  @@index([type])
+}
+
+model ProjectMember {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      String   // "Coordinador", "Asistente", etc.
+  addedAt   DateTime @default(now())
+
+  @@unique([projectId, userId])
+  @@index([projectId])
+  @@index([userId])
+}
+
+model ProjectClient {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  contactId String
+  contact   Contact  @relation(fields: [contactId], references: [id])
+  role      String?  // "Novia", "Novio", "Anfitrión"
+  isPrimary Boolean  @default(false)
+
+  @@unique([projectId, contactId])
+  @@index([projectId])
+}
+
+model ProjectVendor {
+  id           String              @id @default(cuid())
+  projectId    String
+  project      Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  contactId    String
+  contact      Contact             @relation(fields: [contactId], references: [id])
+  service      String              // "Catering", "Flores"
+  agreedAmount Decimal?            @db.Decimal(18, 2)
+  currency     Currency            @default(COP)
+  notes        String?             @db.Text
+  status       VendorBookingStatus @default(CONTACTED)
+
+  createdAt    DateTime            @default(now())
+
+  @@unique([projectId, contactId, service])
+  @@index([projectId])
+}
+
+// ============================================================
+// CHECKLIST
+// ============================================================
+
+model ChecklistSection {
+  id        String          @id @default(cuid())
+  projectId String
+  project   Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title     String          // "12 meses antes", "1 mes antes"
+  order     Int             @default(0)
+  items     ChecklistItem[]
+
+  createdAt DateTime        @default(now())
+
+  @@index([projectId])
+}
+
+model ChecklistItem {
+  id           String           @id @default(cuid())
+  sectionId    String
+  section      ChecklistSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  title        String
+  description  String?          @db.Text
+  status       TaskStatus       @default(PENDING)
+  priority     TaskPriority     @default(MEDIUM)
+  dueDate      DateTime?
+  completedAt  DateTime?
+
+  assignedToId String?
+  assignedTo   User?            @relation("TaskAssignee", fields: [assignedToId], references: [id])
+  createdById  String?
+  createdBy    User?            @relation("TaskCreator", fields: [createdById], references: [id])
+
+  parentId     String?
+  parent       ChecklistItem?   @relation("Subtasks", fields: [parentId], references: [id])
+  subtasks     ChecklistItem[]  @relation("Subtasks")
+
+  comments     ChecklistComment[]
+  order        Int              @default(0)
+
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([sectionId])
+  @@index([assignedToId])
+  @@index([status])
+  @@index([dueDate])
+}
+
+model ChecklistComment {
+  id        String        @id @default(cuid())
+  itemId    String
+  item      ChecklistItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User          @relation(fields: [userId], references: [id])
+  body      String        @db.Text
+  createdAt DateTime      @default(now())
+
+  @@index([itemId])
+}
+
+model ChecklistTemplate {
+  id          String                     @id @default(cuid())
+  name        String                     // "Boda Standard", "Boda Destination"
+  type        ProjectType
+  description String?
+  sections    ChecklistTemplateSection[]
+  createdAt   DateTime                   @default(now())
+}
+
+model ChecklistTemplateSection {
+  id              String                  @id @default(cuid())
+  templateId      String
+  template        ChecklistTemplate       @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  title           String
+  order           Int                     @default(0)
+  daysBeforeEvent Int?
+  items           ChecklistTemplateItem[]
+}
+
+model ChecklistTemplateItem {
+  id              String                   @id @default(cuid())
+  sectionId       String
+  section         ChecklistTemplateSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  title           String
+  description     String?                  @db.Text
+  priority        TaskPriority             @default(MEDIUM)
+  daysBeforeEvent Int?
+  order           Int                      @default(0)
+}
+
+// ============================================================
+// TIMELINE (cronograma del día del evento)
+// ============================================================
+
+model TimelineItem {
+  id          String             @id @default(cuid())
+  projectId   String
+  project     Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  startTime   DateTime
+  endTime     DateTime?
+  duration    Int?               // minutos
+
+  title       String
+  description String?            @db.Text
+  location    String?
+
+  category    String?            // "Ceremonia", "Cocktail", "Banquete"
+  color       String?
+
+  assignees   TimelineAssignee[]
+
+  order       Int                @default(0)
+  notify      Boolean            @default(false)
+
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@index([projectId])
+  @@index([startTime])
+}
+
+model TimelineAssignee {
+  id             String       @id @default(cuid())
+  timelineItemId String
+  timelineItem   TimelineItem @relation(fields: [timelineItemId], references: [id], onDelete: Cascade)
+  contactId      String?
+  contact        Contact?     @relation(fields: [contactId], references: [id])
+  userId         String?
+  user           User?        @relation(fields: [userId], references: [id])
+  role           String?
+
+  @@index([timelineItemId])
+}
+
+// ============================================================
+// GUESTS / RSVP / TABLES
+// ============================================================
+
+model GuestGroup {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String   // "Familia Gómez", "Amigos del Novio"
+  notes     String?
+  guests    Guest[]
+
+  @@index([projectId])
+}
+
+model Guest {
+  id              String      @id @default(cuid())
+  projectId       String
+  project         Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  groupId         String?
+  group           GuestGroup? @relation(fields: [groupId], references: [id])
+
+  firstName       String
+  lastName        String?
+  email           String?
+  phone           String?
+
+  rsvpStatus      RsvpStatus  @default(PENDING)
+  rsvpToken       String?     @unique
+  rsvpRespondedAt DateTime?
+  rsvpNotes       String?
+
+  isChild         Boolean     @default(false)
+  ageRange        String?
+  dietary         String?     // restricciones alimentarias
+  allergies       String?
+  needsAccommodation Boolean  @default(false)
+
+  plusOneAllowed  Boolean     @default(false)
+  plusOneName     String?
+  plusOneRsvp     RsvpStatus?
+
+  tableSeatId     String?     @unique
+  tableSeat       TableSeat?  @relation(fields: [tableSeatId], references: [id])
+
+  attendingCeremony  Boolean  @default(true)
+  attendingCocktail  Boolean  @default(true)
+  attendingReception Boolean  @default(true)
+
+  // Logística destination wedding
+  arrivalDate    DateTime?
+  departureDate  DateTime?
+  hotel          String?
+
+  internalNotes  String?      @db.Text
+
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([projectId])
+  @@index([groupId])
+  @@index([rsvpStatus])
+  @@index([rsvpToken])
+}
+
+model EventTable {
+  id        String      @id @default(cuid())
+  projectId String
+  project   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String      // "Mesa 1", "Mesa principal"
+  capacity  Int
+  shape     String?     // "round", "rectangular", "square"
+  positionX Float?
+  positionY Float?
+  rotation  Float?
+  notes     String?
+  seats     TableSeat[]
+
+  @@index([projectId])
+}
+
+model TableSeat {
+  id         String     @id @default(cuid())
+  tableId    String
+  table      EventTable @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  seatNumber Int
+  guest      Guest?
+
+  @@unique([tableId, seatNumber])
+  @@index([tableId])
+}
+
+// ============================================================
+// BUDGET
+// ============================================================
+
+model BudgetCategory {
+  id        String       @id @default(cuid())
+  projectId String
+  project   Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String       // "Catering", "Flores", "Música"
+  estimated Decimal      @default(0) @db.Decimal(18, 2)
+  currency  Currency     @default(COP)
+  color     String?
+  order     Int          @default(0)
+  items     BudgetItem[]
+
+  @@index([projectId])
+}
+
+model BudgetItem {
+  id              String         @id @default(cuid())
+  categoryId      String
+  category        BudgetCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  description     String
+  vendorContactId String?
+  vendorContact   Contact?       @relation(fields: [vendorContactId], references: [id])
+
+  estimated       Decimal        @default(0) @db.Decimal(18, 2)
+  actual          Decimal        @default(0) @db.Decimal(18, 2)
+  currency        Currency       @default(COP)
+
+  payments        Payment[]
+  notes           String?        @db.Text
+
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([categoryId])
+  @@index([vendorContactId])
+}
+
+// ============================================================
+// DESIGN STUDIO
+// ============================================================
+
+model MoodBoard {
+  id          String          @id @default(cuid())
+  projectId   String
+  project     Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  items       MoodBoardItem[]
+
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([projectId])
+}
+
+model MoodBoardItem {
+  id          String    @id @default(cuid())
+  moodBoardId String
+  moodBoard   MoodBoard @relation(fields: [moodBoardId], references: [id], onDelete: Cascade)
+  imageUrl    String
+  caption     String?
+  sourceUrl   String?
+  positionX   Float     @default(0)
+  positionY   Float     @default(0)
+  width       Float?
+  height      Float?
+  rotation    Float?    @default(0)
+  zIndex      Int       @default(0)
+
+  @@index([moodBoardId])
+}
+
+model ColorPalette {
+  id        String   @id @default(cuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String
+  colors    Json     // [{ hex: "#F5E1DA", name: "Rosa palo" }, ...]
+
+  createdAt DateTime @default(now())
+
+  @@index([projectId])
+}
+
+// ============================================================
+// NOTES (estilo Notion, bloques en JSON)
+// ============================================================
+
+model Note {
+  id        String   @id @default(cuid())
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id])
+
+  title     String
+  content   Json     // bloques tipo Notion
+  isPrivate Boolean  @default(false)
+  pinned    Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([projectId])
+  @@index([authorId])
+}
+
+// ============================================================
+// FILES & FOLDERS
+// ============================================================
+
+model Folder {
+  id        String   @id @default(cuid())
+  name      String
+  parentId  String?
+  parent    Folder?  @relation("FolderTree", fields: [parentId], references: [id])
+  children  Folder[] @relation("FolderTree")
+
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  files     File[]
+
+  createdAt DateTime @default(now())
+
+  @@index([projectId])
+  @@index([parentId])
+}
+
+model File {
+  id              String   @id @default(cuid())
+  name            String
+  url             String
+  mimeType        String
+  size            Int      // bytes
+  type            FileType @default(OTHER)
+
+  folderId        String?
+  folder          Folder?  @relation(fields: [folderId], references: [id])
+  projectId       String?
+  project         Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  uploadedById    String
+  uploadedBy      User     @relation(fields: [uploadedById], references: [id])
+
+  visibleToClient Boolean  @default(false)
+  visibleToVendor Boolean  @default(false)
+
+  createdAt       DateTime @default(now())
+
+  @@index([folderId])
+  @@index([projectId])
+}
+
+// ============================================================
+// CALENDAR (eventos generales + sincronización Google)
+// ============================================================
+
+model CalendarEvent {
+  id            String   @id @default(cuid())
+  title         String
+  description   String?
+  startAt       DateTime
+  endAt         DateTime
+  allDay        Boolean  @default(false)
+  location      String?
+  color         String?
+
+  projectId     String?
+  project       Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  googleEventId String?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([startAt])
+  @@index([projectId])
+}
+
+// ============================================================
+// MULTI-CURRENCY (tasas de cambio históricas)
+// ============================================================
+
+model ExchangeRate {
+  id           String   @id @default(cuid())
+  fromCurrency Currency
+  toCurrency   Currency
+  rate         Decimal  @db.Decimal(18, 8)
+  date         DateTime @default(now())
+  source       String?  // "manual", "openexchangerates", "trm-banrep"
+
+  @@unique([fromCurrency, toCurrency, date])
+  @@index([fromCurrency, toCurrency])
+  @@index([date])
+}
+
+// ============================================================
+// NOTIFICATIONS & ACTIVITY LOG
+// ============================================================
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      NotificationType
+  title     String
+  body      String?
+  link      String?
+  read      Boolean          @default(false)
+
+  createdAt DateTime         @default(now())
+
+  @@index([userId, read])
+  @@index([createdAt])
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String   // "CREATED", "UPDATED", "DELETED", "VIEWED"
+  entityType String   // "Project", "Guest", "Invoice"
+  entityId   String
+  metadata   Json?
+
+  createdAt  DateTime @default(now())
+
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}

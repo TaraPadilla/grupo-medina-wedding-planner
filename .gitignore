@@ -1,0 +1,21 @@
+node_modules/
+.next/
+out/
+build/
+dist/
+
+.env
+.env.local
+.env.*.local
+
+.DS_Store
+*.log
+.vscode/
+.idea/
+
+# Prisma
+prisma/migrations/dev.db*
+
+# Typescript
+*.tsbuildinfo
+next-env.d.ts
